@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>부채널 공격 SDR 에뮬레이터</title>
+    <style>
+        body { background-color: #121212; color: #00ff00; font-family: 'Courier New', Courier, monospace; margin: 0; padding: 20px; }
+        .container { max-width: 800px; margin: 0 auto; background: #1e1e1e; padding: 20px; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,255,0,0.2); }
+        h1 { text-align: center; color: #00ff00; border-bottom: 1px solid #333; padding-bottom: 10px; }
+        .controls { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; background: #2a2a2a; padding: 15px; border-radius: 5px; }
+        button { background: #d9534f; color: white; border: none; padding: 10px 20px; font-weight: bold; cursor: pointer; border-radius: 4px; font-size: 16px; }
+        button.active { background: #5cb85c; }
+        .slider-container { display: flex; flex-direction: column; align-items: center; }
+        canvas { background: #000; width: 100%; border: 1px solid #333; margin-bottom: 10px; }
+        #spectrum { height: 150px; }
+        #waterfall { height: 250px; }
+        .terminal { background: #000; padding: 10px; height: 100px; overflow-y: hidden; border: 1px solid #333; font-size: 14px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📡 부채널 전자기 누설 분석기 (SDR)</h1>
+        <div class="controls">
+            <button id="toggleBtn">암호화 연산 시작 (OFF)</button>
+            <div class="slider-container">
+                <label>수신 주파수 튜닝: <span id="freqLabel">490</span> MHz</label>
+                <input type="range" id="freqSlider" min="490" max="510" value="490" style="width: 200px;">
+            </div>
+        </div>
+        
+        <div><small>▶ 스펙트럼 분석기 (Spectrum Analyzer)</small></div>
+        <canvas id="spectrum" width="800" height="150"></canvas>
+        
+        <div><small>▶ 폭포수 디스플레이 (Waterfall Display)</small></div>
+        <canvas id="waterfall" width="800" height="250"></canvas>
+
+        <div><small>▶ 탈취된 키 데이터 (Terminal)</small></div>
+        <div class="terminal" id="terminal">Waiting for signal...</div>
+    </div>
+
+    <script>
+        const spectrumCtx = document.getElementById('spectrum').getContext('2d');
+        const waterfallCtx = document.getElementById('waterfall').getContext('2d');
+        const freqSlider = document.getElementById('freqSlider');
+        const freqLabel = document.getElementById('freqLabel');
+        const toggleBtn = document.getElementById('toggleBtn');
+        const terminal = document.getElementById('terminal');
+
+        let isRunning = false;
+        let waterfallData = [];
+        const width = 800;
+        const height = 150;
+        const wHeight = 250;
+
+        // 초기 폭포수 데이터 배열 생성
+        for(let i=0; i<wHeight; i++) waterfallData.push(new Array(width).fill(0));
+
+        freqSlider.addEventListener('input', (e) => freqLabel.innerText = e.target.value);
+        
+        toggleBtn.addEventListener('click', () => {
+            isRunning = !isRunning;
+            toggleBtn.innerText = isRunning ? "암호화 연산 중... (ON)" : "암호화 연산 시작 (OFF)";
+            toggleBtn.className = isRunning ? "active" : "";
+        });
+
+        function getColor(val) {
+            if (val < 50) return `rgb(0, 0, ${val*5})`;
+            if (val < 150) return `rgb(0, ${val}, 255)`;
+            if (val < 200) return `rgb(${val}, 255, 0)`;
+            return `rgb(255, ${255-val}, 0)`;
+        }
+
+        function draw() {
+            const currentFreq = parseInt(freqSlider.value);
+            const isMatch = isRunning && currentFreq === 503; // 공진 주파수 타겟
+
+            // 1. 스펙트럼 노이즈 생성
+            let data = [];
+            spectrumCtx.clearRect(0, 0, width, height);
+            spectrumCtx.beginPath();
+            spectrumCtx.strokeStyle = '#00ff00';
+            spectrumCtx.moveTo(0, height);
+
+            for (let i = 0; i < width; i++) {
+                let noise = Math.random() * 40;
+                
+                // 타겟 주파수(503MHz) 일치 시, 화면 중앙(x=400) 부근에 피크 생성
+                if (isMatch && i > 390 && i < 410) {
+                    let peak = 100 * Math.exp(-Math.pow(i - 400, 2) / 20); // 가우시안 펄스
+                    noise += peak;
+                }
+                
+                data.push(noise);
+                spectrumCtx.lineTo(i, height - noise);
+            }
+            spectrumCtx.stroke();
+
+            // 2. 폭포수 디스플레이 업데이트
+            waterfallData.unshift(data); // 맨 위에 새 데이터 추가
+            waterfallData.pop(); // 맨 아래 데이터 제거
+
+            const imgData = waterfallCtx.createImageData(width, wHeight);
+            for (let y = 0; y < wHeight; y++) {
+                for (let x = 0; x < width; x++) {
+                    const val = waterfallData[y][x];
+                    const idx = (y * width + x) * 4;
+                    // 간단한 온도맵 색상 적용
+                    imgData.data[idx] = val > 80 ? val * 2 : 0;     // Red
+                    imgData.data[idx+1] = val > 40 ? val : val/2;   // Green
+                    imgData.data[idx+2] = val < 40 ? val * 5 : 0;   // Blue
+                    imgData.data[idx+3] = 255;                      // Alpha
+                }
+            }
+            waterfallCtx.putImageData(imgData, 0, 0);
+
+            // 3. 터미널 텍스트 업데이트
+            if (Math.random() > 0.8) {
+                if (isMatch) {
+                    terminal.innerHTML += `<div><span style="color:red">[!]</span> RESONANCE MATCH: 503MHz | <b>KEY_LEAK: 0x4A 0x2B 0xFF ...</b></div>`;
+                } else {
+                    terminal.innerHTML += `<div>[NOISE] 0x${Math.floor(Math.random()*16777215).toString(16)}</div>`;
+                }
+                terminal.scrollTop = terminal.scrollHeight;
+            }
+
+            requestAnimationFrame(draw);
+        }
+        draw();
+    </script>
+</body>
+</html>
